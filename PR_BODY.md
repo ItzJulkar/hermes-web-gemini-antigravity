@@ -8,7 +8,7 @@
 
 ## Behavior
 
-Surplus Intelligence is a *provider*. Its model's `web_search` calls run via the user's signed-in Antigravity CLI (`agy`) and the available `gemini-4-hydrogen-low` model. No search is launched when a model does not call the tool. Other model providers keep their configured Hermes `web.search_backend`; the plugin does not switch the global search backend. Surplus CLI failure is reported directly, not silently rerouted. `web_extract` remains Hermes' URL-checked pipeline followed by plain HTTP/HTML extraction; it is not a Gemini CLI fetch.
+Surplus Intelligence is a *provider*. Its model's `web_search` calls run via the user's signed-in Antigravity CLI (`agy`) and the available `gemini-4-hydrogen-medium` model. No search is launched when a model does not call the tool. Other model providers keep their configured Hermes `web.search_backend`; the plugin does not switch the global search backend. Surplus CLI failure is reported directly, not silently rerouted. `web_extract` remains Hermes' URL-checked pipeline followed by plain HTTP/HTML extraction; it is not a Gemini CLI fetch.
 
 The CLI default replaces the retiring Gemini 3.8 Flash model; already-configured `web.gemini_antigravity.model` values must be changed explicitly. Standalone/global `auto` prefers an installed CLI; if none exists and an API key is configured, it can use the optional Gemini API transport with its separately documented `gemini-3.5-flash-lite` default. Hydrogen is a CLI ID, not a public Gemini API model ID. Provider-scoped Surplus search is always CLI-only.
 

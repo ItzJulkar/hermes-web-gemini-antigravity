@@ -9,20 +9,21 @@ Any other provider        → web_search → Hermes' normal web.search_backend
 
 A Surplus CLI failure returns an error; it never silently reroutes that search to another vendor. No Gemini API key is needed for this path, and it remains CLI-only even if you later add an API key. The old manual `/webgemini` and `hermes webgemini` status/test/mode/on/off commands still work; **`hermes webgemini on` explicitly makes Gemini the global backend**, so do not use it for provider-only routing.
 
-## Install and select the ordinary backend
+## Install from GitHub in the target Hermes profile
 
-Place this repository's files in `<Hermes profile home>/plugins/gemini_antigravity/` (use an underscore in the folder name). Then, in that same profile:
+Give your AI agent the repo URL and ask it to run these **Hermes-native** commands in your target profile. This is an installable plugin, not code to paste or a shell installer to run:
 
 ```bash
-hermes plugins enable web-gemini-antigravity
-hermes config set web.search_backend ddgs
-hermes config set web.extract_backend gemini-antigravity
+hermes plugins install ItzJulkar/hermes-web-gemini-antigravity --enable
 hermes config set web.gemini_antigravity.transport cli
-hermes config set web.gemini_antigravity.model gemini-4-hydrogen-low
+hermes config set web.gemini_antigravity.model gemini-4-hydrogen-medium
+hermes webgemini status
 hermes webgemini test "site:python.org Python documentation"
 ```
 
-`ddgs` above is an example ordinary backend; retain whatever other backend you already chose instead. The `web.search_backend` setting controls **non-Surplus** searches. No extra search/fetch service from Surplus is assumed. `web_extract` continues through Hermes' core URL-secret, SSRF and website-policy checks, then this plugin's plain HTTP/HTML extractor. That fetch path does **not** invoke Gemini CLI, and the extractor setting currently applies to all model providers. Gemini CLI is for grounded *search*; deterministic HTTP is faster and more faithful for fetching an already-known public URL. PDFs, JS-heavy and login-only pages may need a separate extractor/browser. Hermes may try its configured keyless *extract* rescue on a failed page fetch; this is distinct from Surplus searches, which have no rescue.
+Prerequisite: a signed-in `agy` CLI with `gemini-4-hydrogen-medium` available (`agy models`). The install command cannot install or sign in to the Antigravity CLI for you; ask the user if it is missing rather than requesting their credentials. If using named profiles, select the friend's *target* Hermes profile for **every** command. Do **not** run `hermes webgemini on` or change `web.search_backend`: other providers should keep the friend's own search backend. To select this plugin's plain HTTP extractor too, optionally run `hermes config set web.extract_backend gemini-antigravity`; it is separate from CLI search.
+
+No extra search/fetch service from Surplus is assumed. `web_extract` continues through Hermes' core URL-secret, SSRF and website-policy checks, then this plugin's plain HTTP/HTML extractor **if selected**. That fetch path does **not** invoke Gemini CLI. PDFs, JS-heavy and login-only pages may need a separate extractor/browser. Hermes may try its configured keyless *extract* rescue on a failed page fetch; this is distinct from Surplus searches, which have no rescue.
 
 ## Operation and verification
 
@@ -35,7 +36,7 @@ hermes webgemini test "site:python.org Python documentation"
 
 The `pre_api_request` observer records only a bounded boolean keyed by session and turn IDs; the `tool_execution` middleware intercepts only Surplus `web_search`. It leaves `web_extract` to Hermes' safety pipeline and delegates every other provider/tool unchanged. If Hermes supplies no session/turn ID, routing fails open to the configured backend. The CLI's subprocess has Windows no-window flags and hidden startup info, a hard timeout, and a temporary working directory inside the profile's Hermes scratch (removed after each call). It is **not** given `--dangerously-skip-permissions` by default. Because middleware replaces Surplus `web_search` execution, Hermes' ordinary web-search memo/cache and any downstream tool-execution interceptors do not apply to that one call; repeated Surplus searches invoke the CLI again. If your host enforces a separate tool-scoping policy, review middleware placement before enabling this plugin there.
 
-The CLI default is `gemini-4-hydrogen-low` (available from `agy models`), replacing the retiring Gemini 3.8 Flash default. An **existing** `web.gemini_antigravity.model` setting overrides this default, so run the explicit `hermes config set` line above when upgrading. Hydrogen Low was chosen to preserve the previous Low search latency/quota posture; set `gemini-4-hydrogen-medium` using that same config key if you prefer higher effort. The timeout is 90 seconds (`web.gemini_antigravity.timeout`).
+The CLI default is `gemini-4-hydrogen-medium` (available from `agy models`), replacing the retiring Gemini 3.8 Flash default. An **existing** `web.gemini_antigravity.model` setting overrides this default, so run the explicit `hermes config set` line above when upgrading. The timeout is 90 seconds (`web.gemini_antigravity.timeout`); increase it via that config key if a slower machine/account needs longer.
 
 Optional standalone modes remain `auto` (prefer installed CLI/Hydrogen; if absent, use a Gemini API key), `api`, and `cli` via `hermes webgemini mode <mode>`. These affect the standalone/global backend and manual test; provider-conditional Surplus search **always uses the CLI**. Hydrogen model IDs are **not** Gemini API model IDs: optional API mode defaults to Google's separate `gemini-3.5-flash-lite` and can be set with `web.gemini_antigravity.api_model`. API-mode default is based on Google's published [model support](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite), but this repository's live Hydrogen test does not validate API-mode availability on your key.
 

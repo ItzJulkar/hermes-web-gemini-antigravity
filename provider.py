@@ -10,8 +10,8 @@ CLI via routing.py; the standalone backend still supports manual/global selectio
 
 ``cli``
     The Google Antigravity CLI (``agy``) in print mode, running
-    ``gemini-4-hydrogen-low`` with its own Google Search grounding. Uses an existing
-    Google Pro subscription — no API key. 20–60 s.
+    ``gemini-4-hydrogen-medium`` with its own Google Search grounding. Uses an existing
+    Google Pro subscription — no API key. Latency varies by request.
 
 ``auto`` (default) — prefer the signed-in CLI, use the API if no CLI is installed.
 
@@ -47,9 +47,9 @@ logger = logging.getLogger(__name__)
 
 NAME = "gemini-antigravity"
 DISPLAY = "Gemini Hydrogen (Antigravity / Google Search)"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
-DEFAULT_CLI_MODEL = "gemini-4-hydrogen-low"
+DEFAULT_CLI_MODEL = "gemini-4-hydrogen-medium"
 # Hydrogen is an Antigravity CLI ID, not a public Gemini API model ID.
 DEFAULT_API_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_TIMEOUT = 90
