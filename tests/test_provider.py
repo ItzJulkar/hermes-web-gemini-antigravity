@@ -119,9 +119,37 @@ def test_prompt_forbids_tool_use(p):
 
 
 # --------------------------------------------------------------------------- transport resolution
-def test_transport_auto_prefers_api_when_key_present(p, monkeypatch):
+def test_unconfigured_model_defaults_use_supported_non_retiring_models(p, monkeypatch):
+    monkeypatch.setattr(p, "_cfg", lambda: {})
+    assert p._cli_model() == "gemini-4-hydrogen-low"
+    # Hydrogen is an Antigravity CLI ID, not a Gemini API model ID.
+    assert p._api_model() == "gemini-3.5-flash-lite"
+
+def test_cli_search_passes_hydrogen_to_agy_when_unconfigured(p, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    monkeypatch.setattr(p, "_cfg", lambda: {})
+    monkeypatch.setattr(p, "_cli_scratch_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(p, "_win_hide", lambda: {})
+    seen = []
+    def fake_run(args, **kwargs):
+        seen.extend(args)
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+            "status": "SUCCESS", "structured_output": {"results": [
+                {"title": "Python", "url": "https://docs.python.org/", "description": "Docs"}]}}))
+    monkeypatch.setattr(p.subprocess, "run", fake_run)
+    assert p._search_cli_once("python", 1, "agy.exe")["success"] is True
+    assert seen[seen.index("--model") + 1] == "gemini-4-hydrogen-low"
+
+def test_transport_auto_prefers_cli_hydrogen_when_both_are_available(p, monkeypatch):
     monkeypatch.setattr(p, "_cfg", lambda: {"transport": "auto"})
     monkeypatch.setattr(p, "_api_key", lambda: "k")
+    monkeypatch.setattr(p, "_cli_path", lambda: "/usr/local/bin/agy")
+    assert p._transport() == "cli"
+
+def test_transport_auto_uses_api_only_when_cli_is_missing(p, monkeypatch):
+    monkeypatch.setattr(p, "_cfg", lambda: {"transport": "auto"})
+    monkeypatch.setattr(p, "_api_key", lambda: "k")
+    monkeypatch.setattr(p, "_cli_path", lambda: "")
     assert p._transport() == "api"
 
 
@@ -234,7 +262,7 @@ def test_extract_truncates_at_max_chars(p, monkeypatch):
 def test_status_text_reports_the_essentials(p, monkeypatch):
     monkeypatch.setattr(p, "current_settings", lambda: {
         "version": p.VERSION, "configured_transport": "auto", "active_transport": "cli",
-        "model": "gemini-3.8-flash-low", "api_model": "gemini-3.8-flash", "timeout": 90,
+        "model": "gemini-4-hydrogen-low", "api_model": "gemini-3.5-flash-lite", "timeout": 90,
         "cli_path": "/x/agy", "cli_version": "1.5.3", "api_key": "missing",
         "search_backend": p.NAME, "extract_backend": p.NAME,
         "search_active": True, "extract_active": True,
@@ -243,7 +271,12 @@ def test_status_text_reports_the_essentials(p, monkeypatch):
     assert "auto → cli" in text
     assert "ACTIVE" in text
     assert "Surplus Intelligence" in text
+    assert "gemini-4-hydrogen-low" in text
     assert "1.5.3" in text
+
+def test_manifest_version_matches_provider(p):
+    manifest = (PLUGIN_DIR / "plugin.yaml").read_text(encoding="utf-8")
+    assert f"version: {p.VERSION}\n" in manifest
 
 
 def test_format_live_test_handles_failure_and_success(p):

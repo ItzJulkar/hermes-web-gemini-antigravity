@@ -18,6 +18,7 @@ hermes plugins enable web-gemini-antigravity
 hermes config set web.search_backend ddgs
 hermes config set web.extract_backend gemini-antigravity
 hermes config set web.gemini_antigravity.transport cli
+hermes config set web.gemini_antigravity.model gemini-4-hydrogen-low
 hermes webgemini test "site:python.org Python documentation"
 ```
 
@@ -34,7 +35,9 @@ hermes webgemini test "site:python.org Python documentation"
 
 The `pre_api_request` observer records only a bounded boolean keyed by session and turn IDs; the `tool_execution` middleware intercepts only Surplus `web_search`. It leaves `web_extract` to Hermes' safety pipeline and delegates every other provider/tool unchanged. If Hermes supplies no session/turn ID, routing fails open to the configured backend. The CLI's subprocess has Windows no-window flags and hidden startup info, a hard timeout, and a temporary working directory inside the profile's Hermes scratch (removed after each call). It is **not** given `--dangerously-skip-permissions` by default. Because middleware replaces Surplus `web_search` execution, Hermes' ordinary web-search memo/cache and any downstream tool-execution interceptors do not apply to that one call; repeated Surplus searches invoke the CLI again. If your host enforces a separate tool-scoping policy, review middleware placement before enabling this plugin there.
 
-Optional standalone modes remain `auto` (Gemini API if a key exists, otherwise CLI), `api`, and `cli` via `hermes webgemini mode <mode>`. These affect the standalone/global backend and manual test; provider-conditional Surplus search always uses CLI. CLI default model is `gemini-3.8-flash-low` (config key `web.gemini_antigravity.model`), timeout is 90 seconds (`web.gemini_antigravity.timeout`).
+The CLI default is `gemini-4-hydrogen-low` (available from `agy models`), replacing the retiring Gemini 3.8 Flash default. An **existing** `web.gemini_antigravity.model` setting overrides this default, so run the explicit `hermes config set` line above when upgrading. Hydrogen Low was chosen to preserve the previous Low search latency/quota posture; set `gemini-4-hydrogen-medium` using that same config key if you prefer higher effort. The timeout is 90 seconds (`web.gemini_antigravity.timeout`).
+
+Optional standalone modes remain `auto` (prefer installed CLI/Hydrogen; if absent, use a Gemini API key), `api`, and `cli` via `hermes webgemini mode <mode>`. These affect the standalone/global backend and manual test; provider-conditional Surplus search **always uses the CLI**. Hydrogen model IDs are **not** Gemini API model IDs: optional API mode defaults to Google's separate `gemini-3.5-flash-lite` and can be set with `web.gemini_antigravity.api_model`. API-mode default is based on Google's published [model support](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite), but this repository's live Hydrogen test does not validate API-mode availability on your key.
 
 ## Disclosure
 
