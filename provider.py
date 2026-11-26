@@ -47,12 +47,12 @@ logger = logging.getLogger(__name__)
 
 NAME = "gemini-antigravity"
 DISPLAY = "Gemini Hydrogen (Antigravity / Google Search)"
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 DEFAULT_CLI_MODEL = "gemini-4-hydrogen-medium"
 # Hydrogen is an Antigravity CLI ID, not a public Gemini API model ID.
 DEFAULT_API_MODEL = "gemini-3.5-flash-lite"
-DEFAULT_TIMEOUT = 90
+DEFAULT_TIMEOUT = 180
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 USER_AGENT = "Mozilla/5.0 (compatible; HermesAgent/1.0; +https://hermes-agent.nousresearch.com)"
 LIMIT_CAP = 20

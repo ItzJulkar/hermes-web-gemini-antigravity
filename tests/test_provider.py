@@ -133,6 +133,8 @@ def test_cli_search_passes_hydrogen_to_agy_when_unconfigured(p, monkeypatch, tmp
     seen = []
     def fake_run(args, **kwargs):
         seen.extend(args)
+        assert args[args.index("--print-timeout") + 1] == "180s"
+        assert kwargs["timeout"] == 200
         return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
             "status": "SUCCESS", "structured_output": {"results": [
                 {"title": "Python", "url": "https://docs.python.org/", "description": "Docs"}]}}))
@@ -166,6 +168,8 @@ def test_transport_explicit_wins(p, monkeypatch):
 
 
 def test_timeout_is_clamped(p, monkeypatch):
+    monkeypatch.setattr(p, "_cfg", lambda: {})
+    assert p._timeout() == 180
     monkeypatch.setattr(p, "_cfg", lambda: {"timeout": "9999"})
     assert p._timeout() == 600
     monkeypatch.setattr(p, "_cfg", lambda: {"timeout": "nonsense"})
@@ -262,7 +266,7 @@ def test_extract_truncates_at_max_chars(p, monkeypatch):
 def test_status_text_reports_the_essentials(p, monkeypatch):
     monkeypatch.setattr(p, "current_settings", lambda: {
         "version": p.VERSION, "configured_transport": "auto", "active_transport": "cli",
-        "model": "gemini-4-hydrogen-medium", "api_model": "gemini-3.5-flash-lite", "timeout": 90,
+        "model": "gemini-4-hydrogen-medium", "api_model": "gemini-3.5-flash-lite", "timeout": 180,
         "cli_path": "/x/agy", "cli_version": "1.5.3", "api_key": "missing",
         "search_backend": p.NAME, "extract_backend": p.NAME,
         "search_active": True, "extract_active": True,
