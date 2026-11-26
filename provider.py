@@ -1,6 +1,7 @@
-"""Gemini 3.8 grounded web search + extract for Hermes Agent.
+"""Gemini 3.8 grounded search + HTTP extract for Hermes Agent.
 
-One provider, two transports, no coupling to the chat model:
+Provider-conditional Surplus Intelligence searches run through the Antigravity
+CLI via routing.py; the standalone backend still supports manual/global selection.
 
 ``api``
     ``generativelanguage.googleapis.com/v1beta/models/<model>:generateContent``
@@ -46,7 +47,7 @@ logger = logging.getLogger(__name__)
 
 NAME = "gemini-antigravity"
 DISPLAY = "Gemini 3.8 (Antigravity / Google Search)"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 DEFAULT_CLI_MODEL = "gemini-3.8-flash-low"
 DEFAULT_API_MODEL = "gemini-3.8-flash"
@@ -356,6 +357,15 @@ def _search_api(query: str, limit: int, key: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- cli transport
+def _cli_scratch_dir() -> str:
+    from pathlib import Path
+    from hermes_cli.config import get_hermes_home
+
+    scratch = Path(get_hermes_home()) / "cache" / "scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    return str(scratch)
+
+
 def _search_cli(query: str, limit: int, exe: str) -> dict[str, Any]:
     """Run the Antigravity CLI, retrying once when it returns an empty SUCCESS."""
     last: dict[str, Any] = {"success": False, "error": "Antigravity CLI produced no output"}
@@ -382,13 +392,13 @@ def _search_cli_once(query: str, limit: int, exe: str) -> dict[str, Any]:
     if str(_cfg().get("skip_permissions") or "").strip().lower() in ("1", "true", "yes"):
         args.append("--dangerously-skip-permissions")
 
-    # Run in a throwaway cwd so the CLI never adopts (or writes into) the
-    # agent's working directory.
-    workdir = tempfile.mkdtemp(prefix="hermes-agy-")
+    # Run in a throwaway cwd under this profile's Hermes scratch directory;
+    # remove it even when the CLI times out or errors.
     try:
-        proc = subprocess.run(args, cwd=workdir, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout + 20,
-                              **_win_hide())
+        with tempfile.TemporaryDirectory(prefix="hermes-agy-", dir=_cli_scratch_dir()) as workdir:
+            proc = subprocess.run(args, cwd=workdir, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=timeout + 20,
+                                  **_win_hide())
     except subprocess.TimeoutExpired:
         return {"success": False, "error": f"Antigravity CLI timed out after {timeout + 20}s"}
     except OSError as exc:
@@ -601,7 +611,11 @@ def _win_hide() -> dict[str, Any]:
     """
     if os.name != "nt":
         return {}
-    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = subprocess.SW_HIDE
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            "startupinfo": startup}
 
 
 def _cli_version(exe: str) -> str:
@@ -652,6 +666,7 @@ def status_text() -> str:
         f"(backend={s['search_backend'] or 'unset'})",
         f"  web_extract: {'ACTIVE' if s['extract_active'] else 'not selected'}  "
         f"(backend={s['extract_backend'] or 'unset'})",
+        "  Surplus Intelligence: web_search uses CLI on demand (independent of global backend)",
     ]
     if not s["cli_path"] and s["api_key"] == "missing":
         lines.append("  ! neither GEMINI_API_KEY nor the Antigravity CLI was found — searches will fail")

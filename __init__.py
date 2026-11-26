@@ -8,7 +8,7 @@ Registers three things:
 """
 from __future__ import annotations
 
-from . import cli
+from . import cli, routing
 from .provider import (
     DISPLAY,
     GeminiAntigravityWebSearchProvider,
@@ -37,6 +37,9 @@ def _slash_command(raw_args: str) -> str:
 
 def register(ctx) -> None:
     ctx.register_web_search_provider(GeminiAntigravityWebSearchProvider())
+    ctx.register_hook("pre_api_request", routing.remember_route)
+    ctx.register_hook("on_session_end", routing.forget_turn)
+    ctx.register_middleware("tool_execution", routing.route_tool)
     ctx.register_command(
         "webgemini",
         _slash_command,

@@ -242,6 +242,7 @@ def test_status_text_reports_the_essentials(p, monkeypatch):
     text = p.status_text()
     assert "auto → cli" in text
     assert "ACTIVE" in text
+    assert "Surplus Intelligence" in text
     assert "1.5.3" in text
 
 
@@ -263,6 +264,36 @@ def test_slash_command_router(p, monkeypatch):
     assert init._slash_command("api") == "switched:api"
     assert init._slash_command("test dogecoin") == "test:dogecoin"
     assert "unknown argument" in init._slash_command("bogus")
+
+
+def test_cli_search_uses_hermes_scratch_and_cleans_workdir(p, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(p, "_cli_scratch_dir", lambda: str(scratch))
+    monkeypatch.setattr(p, "_win_hide", lambda: {})
+    spawned = []
+    def fake_run(args, **kwargs):
+        cwd = Path(kwargs["cwd"])
+        spawned.append(cwd)
+        assert cwd.parent == scratch and cwd.is_dir()
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+            "status": "SUCCESS", "structured_output": {"results": [
+                {"title": "Real", "url": "https://example.com", "description": "D"}]}}))
+    monkeypatch.setattr(p.subprocess, "run", fake_run)
+    result = p._search_cli_once("q", 1, "agy.exe")
+    assert result["success"] is True
+    assert spawned and not spawned[0].exists()
+
+
+def test_windows_cli_spawn_hides_console_and_child_window(p):
+    flags = p._win_hide()
+    if p.os.name == "nt":
+        assert flags["creationflags"] & p.subprocess.CREATE_NO_WINDOW
+        assert flags["startupinfo"].dwFlags & p.subprocess.STARTF_USESHOWWINDOW
+        assert flags["startupinfo"].wShowWindow == p.subprocess.SW_HIDE
+    else:
+        assert flags == {}
 
 
 def test_manifest_declares_what_it_registers():
