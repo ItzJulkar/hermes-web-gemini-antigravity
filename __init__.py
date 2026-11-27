@@ -37,9 +37,14 @@ def _slash_command(raw_args: str) -> str:
 
 def register(ctx) -> None:
     ctx.register_web_search_provider(GeminiAntigravityWebSearchProvider())
-    ctx.register_hook("pre_api_request", routing.remember_route)
-    ctx.register_hook("on_session_end", routing.forget_turn)
-    ctx.register_middleware("tool_execution", routing.route_tool)
+    try:
+        from hermes_cli.middleware import AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE
+    except ImportError:
+        # An old host lacks a post-policy dispatch point; fail closed before
+        # another vendor can receive any web_search, but leave other tools alone.
+        ctx.register_middleware("tool_execution", routing.unpatched_host_error)
+    else:
+        ctx.register_middleware(AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE, routing.route_tool)
     ctx.register_command(
         "webgemini",
         _slash_command,

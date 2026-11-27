@@ -41,6 +41,7 @@ def webgemini_command(args: argparse.Namespace) -> int:
         return 0
     if cmd == "test":
         query = " ".join(args.query or []) or "latest AI news"
-        print(p.format_live_test(p.live_test(query)))
-        return 0
+        result = p.live_test(query)
+        print(p.format_live_test(result))
+        return 0 if result.get("ok") else 1
     return 2

@@ -35,19 +35,22 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from agent.web_search_provider import WebSearchProvider, get_provider_env
+from tools.url_safety import create_ssrf_safe_client, is_safe_url
 
 logger = logging.getLogger(__name__)
 
 NAME = "gemini-antigravity"
 DISPLAY = "Gemini Hydrogen (Antigravity / Google Search)"
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 
 DEFAULT_CLI_MODEL = "gemini-4-hydrogen-medium"
 # Hydrogen is an Antigravity CLI ID, not a public Gemini API model ID.
@@ -183,29 +186,56 @@ _URL_RE = re.compile(r"^https?://", re.I)
 
 def _is_grounding_url(url: str) -> bool:
     """Gemini/Antigravity hand back vertexaisearch redirect links, not the real page."""
-    low = url.lower()
-    return "vertexaisearch.cloud.google.com" in low or "grounding-api-redirect" in low
-
-
-def _resolve_one(url: str) -> str:
     try:
-        with httpx.Client(timeout=12, follow_redirects=True,
-                          headers={"User-Agent": USER_AGENT}) as client:
-            final = str(client.head(url).url)
-        return final if _URL_RE.match(final) and not _is_grounding_url(final) else url
-    except Exception:  # noqa: BLE001 — an unresolved redirect keeps the working link
+        parsed = urlsplit(url)
+        return (parsed.scheme == "https" and parsed.hostname == "vertexaisearch.cloud.google.com"
+                and parsed.port in (None, 443) and parsed.username is None and parsed.password is None
+                and parsed.path.startswith("/grounding-api-redirect/"))
+    except ValueError:
+        return False
+
+
+def _resolve_one(url: str, *, deadline: float | None = None) -> str:
+    if not _is_grounding_url(url) or (deadline is not None and time.monotonic() >= deadline):
+        return url
+    try:
+        if not is_safe_url(url):
+            return url
+        # Inspect Location but never send a request to the publisher or an
+        # untrusted redirect destination. Google's token can chain through
+        # more Google URLs, so only those are eligible for another HEAD.
+        remaining = 12 if deadline is None else max(0.1, min(12, deadline - time.monotonic()))
+        with create_ssrf_safe_client(timeout=remaining, follow_redirects=False, trust_env=False,
+                                     headers={"User-Agent": USER_AGENT}) as client:
+            current = url
+            for _ in range(4):
+                if deadline is not None and time.monotonic() >= deadline:
+                    return url
+                response = (client.head(current) if deadline is None else
+                            client.head(current, timeout=max(0.1, min(12, deadline - time.monotonic()))))
+                location = response.headers.get("location") if 300 <= response.status_code < 400 else None
+                if not location:
+                    return url
+                destination = urljoin(current, location)
+                if not _URL_RE.match(destination) or not is_safe_url(destination):
+                    return url
+                if not _is_grounding_url(destination):
+                    return destination
+                current = destination
+        return url
+    except Exception:  # noqa: BLE001 — unresolved tokens are filtered by _resolve_rows
         return url
 
 
-def _resolve_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Replace grounding-redirect URLs with their real destinations (parallel, bounded)."""
+def _resolve_rows(rows: list[dict[str, Any]], *, deadline: float | None = None) -> list[dict[str, Any]]:
+    """Replace grounding tokens without spending beyond the CLI search deadline."""
     targets = [r for r in rows if _is_grounding_url(str(r.get("url") or ""))]
-    if not targets:
+    if not targets or (deadline is not None and time.monotonic() >= deadline):
         return rows
     urls = [str(r["url"]) for r in targets]
     try:
         with ThreadPoolExecutor(max_workers=min(8, len(urls))) as pool:
-            resolved = list(pool.map(_resolve_one, urls))
+            resolved = list(pool.map(lambda url: _resolve_one(url, deadline=deadline), urls))
     except Exception as exc:  # noqa: BLE001
         logger.debug("gemini-antigravity: redirect resolve failed: %s", exc)
         return rows
@@ -369,41 +399,52 @@ def _cli_scratch_dir() -> str:
     return str(scratch)
 
 
-def _search_cli(query: str, limit: int, exe: str) -> dict[str, Any]:
-    """Run the Antigravity CLI, retrying once when it returns an empty SUCCESS."""
+def _search_cli(query: str, limit: int, exe: str, *, model: str | None = None,
+                timeout: int | None = None) -> dict[str, Any]:
+    """One end-to-end deadline shared by the CLI call and at most one empty retry."""
+    budget = _timeout() if timeout is None else timeout
+    deadline = time.monotonic() + budget
     last: dict[str, Any] = {"success": False, "error": "Antigravity CLI produced no output"}
     for attempt in range(2):
-        last = _search_cli_once(query, limit, exe)
+        if deadline - time.monotonic() <= 0:
+            return {"success": False, "error": f"Antigravity CLI timed out after {budget}s"}
+        last = _search_cli_once(query, limit, exe, model=model or _cli_model(), deadline=deadline)
+        if time.monotonic() > deadline:
+            return {"success": False, "error": f"Antigravity CLI timed out after {budget}s"}
         if last.get("success") or "no usable results" not in str(last.get("error") or ""):
             return last
         logger.info("gemini-antigravity: empty CLI reply (attempt %d/2), retrying", attempt + 1)
     return last
 
 
-def _search_cli_once(query: str, limit: int, exe: str) -> dict[str, Any]:
-    timeout = _timeout()
+def _search_cli_once(query: str, limit: int, exe: str, *, model: str | None = None,
+                     deadline: float | None = None) -> dict[str, Any]:
+    deadline = (time.monotonic() + _timeout()) if deadline is None else deadline
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"success": False, "error": "Antigravity CLI deadline exhausted"}
     args = [
         exe,
         "-p", _prompt(query, limit),
-        "--model", _cli_model(),
+        "--model", model or _cli_model(),
         "--output-format", "json",
         "--json-schema", json.dumps(RESULT_SCHEMA),
-        "--print-timeout", f"{timeout}s",
+        "--print-timeout", f"{max(1, int(remaining))}s",
     ]
-    # Off by default: with auto-approval the CLI starts running shell tools and
-    # blows past the print timeout. Its built-in search needs no permission.
-    if str(_cfg().get("skip_permissions") or "").strip().lower() in ("1", "true", "yes"):
-        args.append("--dangerously-skip-permissions")
+    # CLI permissions stay enforced: a search query must never enable shell execution.
 
     # Run in a throwaway cwd under this profile's Hermes scratch directory;
     # remove it even when the CLI times out or errors.
     try:
         with tempfile.TemporaryDirectory(prefix="hermes-agy-", dir=_cli_scratch_dir()) as workdir:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {"success": False, "error": "Antigravity CLI deadline exhausted"}
             proc = subprocess.run(args, cwd=workdir, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=timeout + 20,
+                                  encoding="utf-8", errors="replace", timeout=remaining,
                                   **_win_hide())
     except subprocess.TimeoutExpired:
-        return {"success": False, "error": f"Antigravity CLI timed out after {timeout + 20}s"}
+        return {"success": False, "error": "Antigravity CLI timed out before the shared deadline"}
     except OSError as exc:
         return {"success": False, "error": f"Antigravity CLI could not start: {exc}"}
 
@@ -428,7 +469,7 @@ def _search_cli_once(query: str, limit: int, exe: str) -> dict[str, Any]:
     if not rows:
         return {"success": False,
                 "error": f"Antigravity CLI returned no usable results: {str(proc.stdout)[:300]}"}
-    return {"success": True, "data": {"web": _resolve_rows(rows)[:limit]}}
+    return {"success": True, "data": {"web": _resolve_rows(rows, deadline=deadline)[:limit]}}
 
 
 # --------------------------------------------------------------------------- extraction
@@ -491,11 +532,30 @@ def html_to_text(body: str) -> tuple[str, str]:
 
 def _one_extract(url: str, max_chars: int) -> dict[str, Any]:
     try:
-        with httpx.Client(timeout=30, follow_redirects=True,
-                          headers={"User-Agent": USER_AGENT}) as client:
-            resp = client.get(url)
+        origin = urlsplit(url)
+        if origin.scheme not in ("http", "https") or not origin.hostname or not is_safe_url(url):
+            return {"url": url, "title": "", "content": "", "error": "unsafe origin URL"}
+        # Reject cross-host redirects rather than contacting a new site before
+        # Hermes can apply its website policy. The safe client also verifies the
+        # actual connect-time IP to close DNS-rebinding windows.
+        with create_ssrf_safe_client(timeout=30, follow_redirects=False, trust_env=False,
+                                             headers={"User-Agent": USER_AGENT}) as client:
+            current = url
+            for _ in range(5):
+                resp = client.get(current)
+                if not 300 <= resp.status_code < 400:
+                    break
+                location = resp.headers.get("location")
+                target = urljoin(current, location) if location else ""
+                parsed = urlsplit(target)
+                if (parsed.scheme not in ("http", "https") or parsed.hostname != origin.hostname
+                        or parsed.username or parsed.password or not is_safe_url(target)):
+                    return {"url": url, "title": "", "content": "", "error": "redirect refused by URL safety policy"}
+                current = target
+            else:
+                return {"url": url, "title": "", "content": "", "error": "too many redirects"}
         if resp.status_code >= 400:
-            return {"url": url, "title": "", "content": "", "error": f"HTTP {resp.status_code} from origin"}
+            return {"url": current, "title": "", "content": "", "error": f"HTTP {resp.status_code} from origin"}
         ctype = (resp.headers.get("content-type") or "").lower()
         body = resp.text
         if "html" in ctype or body.lstrip().lower().startswith(("<!doctype html", "<html")):
@@ -509,8 +569,8 @@ def _one_extract(url: str, max_chars: int) -> dict[str, Any]:
         if len(content) > max_chars:
             content = content[:max_chars]
         return {
-            "url": url, "title": title or url, "content": content, "raw_content": content,
-            "metadata": {"sourceURL": str(resp.url), "title": title or url, "status_code": resp.status_code},
+            "url": current, "title": title or current, "content": content, "raw_content": content,
+            "metadata": {"sourceURL": current, "title": title or current, "status_code": resp.status_code},
         }
     except httpx.HTTPError as exc:
         return {"url": url, "title": "", "content": "", "error": f"fetch failed: {exc}"}
@@ -669,8 +729,13 @@ def status_text() -> str:
         f"(backend={s['search_backend'] or 'unset'})",
         f"  web_extract: {'ACTIVE' if s['extract_active'] else 'not selected'}  "
         f"(backend={s['extract_backend'] or 'unset'})",
-        "  Surplus Intelligence: web_search uses CLI on demand (independent of global backend)",
     ]
+    try:
+        from hermes_cli.middleware import AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE
+    except ImportError:
+        lines.append("  UNSUPPORTED HOST: web_search refused until authorized_tool_execution is installed")
+    else:
+        lines.append("  Surplus Intelligence: web_search uses CLI on demand (independent of global backend)")
     if not s["cli_path"] and s["api_key"] == "missing":
         lines.append("  ! neither GEMINI_API_KEY nor the Antigravity CLI was found — searches will fail")
     return "\n".join(lines)
@@ -700,9 +765,11 @@ def enable_web_search() -> str:
     def _mutate(cfg: dict[str, Any]) -> None:
         web = cfg.setdefault("web", {})
         section = web.setdefault("gemini_antigravity", {})
-        previous = web.get("search_backend") or web.get("backend")
-        if previous and previous != NAME:
-            section.setdefault("fallback_backend", previous)
+        if web.get("search_backend") != NAME or web.get("extract_backend") != NAME:
+            section["previous_backends"] = {
+                key: {"present": key in web, "value": web.get(key)}
+                for key in ("search_backend", "extract_backend")
+            }
         web["search_backend"] = NAME
         web["extract_backend"] = NAME
 
@@ -712,17 +779,28 @@ def enable_web_search() -> str:
 
 
 def disable_web_search() -> str:
-    """Restore the backend that was active before ``enable``."""
-    fallback = str(_cfg().get("fallback_backend") or "ddgs")
-
+    """Restore the separate search/extract selections saved by ``enable``."""
     def _mutate(cfg: dict[str, Any]) -> None:
         web = cfg.setdefault("web", {})
-        web["search_backend"] = fallback
-        web["extract_backend"] = fallback
+        section = web.setdefault("gemini_antigravity", {})
+        previous = section.pop("previous_backends", None)
+        if isinstance(previous, dict):
+            for key in ("search_backend", "extract_backend"):
+                entry = previous.get(key, {})
+                if isinstance(entry, dict) and entry.get("present"):
+                    web[key] = entry.get("value")
+                else:
+                    web.pop(key, None)
+        elif web.get("search_backend") == NAME or web.get("extract_backend") == NAME:
+            # Legacy plugin versions saved only one fallback; best available recovery.
+            fallback = str(section.get("fallback_backend") or "ddgs")
+            if web.get("search_backend") == NAME:
+                web["search_backend"] = fallback
+            if web.get("extract_backend") == NAME:
+                web["extract_backend"] = fallback
 
     _write_config(_mutate)
-    return (f"web_search + web_extract restored to {fallback!r}. "
-            "Remove the plugin itself with `hermes plugins disable web-gemini-antigravity`.")
+    return "web_search and web_extract previous selections restored (when a snapshot was available)."
 
 
 def live_test(query: str = "latest AI news") -> dict[str, Any]:

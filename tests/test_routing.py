@@ -19,31 +19,25 @@ def router():
 def test_surplus_provider_uses_cli_for_any_model_only_when_search_called(router, monkeypatch):
     calls = []
     monkeypatch.setattr(router.provider, "_cli_path", lambda: "C:/agy.exe")
-    monkeypatch.setattr(router.provider, "_search_cli", lambda q, n, exe: (
+    monkeypatch.setattr(router.provider, "_search_cli", lambda q, n, exe, **kwargs: (
         calls.append((q, n, exe)) or {"success": True, "data": {"web": [
             {"title": "Example", "url": "https://example.com", "description": "found", "position": 1}
         ]}}
     ))
-    router.remember_route(session_id="s-one", turn_id="t-one", provider="surplus-intelligence",
-                          model="some-new-model", base_url="https://api.surplusintelligence.ai/v1")
     result = router.route_tool("web_search", {"query": "example", "limit": 4},
                                lambda a: pytest.fail("other web provider should not run"),
-                               session_id="s-one", turn_id="t-one")
+                               provider="surplus-intelligence", base_url="https://api.surplusintelligence.ai/v1")
     assert json.loads(result)["data"]["web"][0]["url"] == "https://example.com"
     assert calls == [("example", 4, "C:/agy.exe")]
 
 
-def test_other_provider_and_unknown_turn_use_unchanged_tool(router):
-    router.remember_route(session_id="s-two", turn_id="t-one", provider="openai",
-                          model="gpt-6", base_url="https://api.openai.com/v1")
+def test_other_provider_uses_unchanged_tool(router):
     original = {"query": "keep original", "limit": 1}
     calls = []
     downstream = lambda args: (calls.append(args) or "normal-backend")
     assert router.route_tool("web_search", original, downstream,
-                             session_id="s-two", turn_id="t-one") == "normal-backend"
-    assert router.route_tool("web_search", original, downstream,
-                             session_id="s-two", turn_id="other") == "normal-backend"
-    assert calls == [original, original]
+                             provider="openai", base_url="https://api.openai.com/v1") == "normal-backend"
+    assert calls == [original]
 
 
 def test_surplus_route_requires_exact_provider_or_exact_host(router):
@@ -55,11 +49,9 @@ def test_surplus_route_requires_exact_provider_or_exact_host(router):
 
 def test_surplus_failure_never_uses_non_gemini_fallback(router, monkeypatch):
     monkeypatch.setattr(router.provider, "_cli_path", lambda: "")
-    router.remember_route(session_id="s-three", turn_id="t-one", provider="surplus-intelligence",
-                          model="anything", base_url="")
     result = router.route_tool("web_search", {"query": "news"},
                                lambda a: pytest.fail("fallback web provider called"),
-                               session_id="s-three", turn_id="t-one")
+                               provider="surplus-intelligence")
     assert json.loads(result)["success"] is False
     assert "Antigravity CLI" in json.loads(result)["error"]
 
@@ -68,32 +60,27 @@ def test_surplus_cli_path_error_never_falls_through(router, monkeypatch):
     def bad_path():
         raise OSError("CLI path unavailable")
     monkeypatch.setattr(router.provider, "_cli_path", bad_path)
-    router.remember_route(session_id="s-error", turn_id="t", provider="surplus-intelligence",
-                          model="anything", base_url="")
     result = router.route_tool("web_search", {"query": "news"},
                                lambda a: pytest.fail("fallback vendor called"),
-                               session_id="s-error", turn_id="t")
+                               provider="surplus-intelligence")
     assert json.loads(result)["success"] is False
 
 
 def test_web_extract_keeps_hermes_url_safety_and_http_extraction(router):
-    router.remember_route(session_id="s-four", turn_id="t-one", provider="surplus-intelligence",
-                          model="anything", base_url="")
     args = {"urls": ["https://example.com"]}
     assert router.route_tool("web_extract", args, lambda a: a,
-                             session_id="s-four", turn_id="t-one") == args
+                             provider="surplus-intelligence") == args
 
 
-def test_manifest_declares_routing_hooks_and_middleware():
+def test_manifest_declares_authorized_routing_middleware():
     plugin = _load_package()
     manifest = (Path(str(plugin.__file__)).parent / "plugin.yaml").read_text(encoding="utf-8")
-    assert "provides_hooks: [pre_api_request, on_session_end]" in manifest
-    assert "provides_middleware: [tool_execution]" in manifest
+    assert "provides_middleware: [authorized_tool_execution]" in manifest
+    assert "provides_hooks:" not in manifest
 
 
-def test_plugin_registers_provider_observer_and_execution_middleware():
+def test_plugin_registers_provider_and_authorized_middleware():
     plugin = _load_package()
-
     class FakeContext:
         def __init__(self):
             self.hooks = []
@@ -103,29 +90,77 @@ def test_plugin_registers_provider_observer_and_execution_middleware():
         def register_cli_command(self, **kwargs): pass
         def register_hook(self, event, fn): self.hooks.append((event, fn))
         def register_middleware(self, kind, fn): self.middleware.append((kind, fn))
-
     ctx = FakeContext()
     plugin.register(ctx)
     assert ctx.provider.name == "gemini-antigravity"
-    assert ("pre_api_request", plugin.routing.remember_route) in ctx.hooks
-    assert ("on_session_end", plugin.routing.forget_turn) in ctx.hooks
-    assert ("tool_execution", plugin.routing.route_tool) in ctx.middleware
+    assert ctx.hooks == []
+    assert ctx.middleware == [("authorized_tool_execution", plugin.routing.route_tool)]
 
 
-def test_model_switch_within_turn_updates_provider_decision(router):
-    router.remember_route(session_id="s-switch", turn_id="t", provider="surplus-intelligence",
-                          model="model-A", base_url="")
-    assert router.is_routed("s-switch", "t") is True
-    router.remember_route(session_id="s-switch", turn_id="t", provider="openai",
-                          model="model-B", base_url="https://api.openai.com/v1")
-    assert router.is_routed("s-switch", "t") is False
+def test_model_switch_within_turn_uses_current_provider(router, monkeypatch):
+    monkeypatch.setattr(router.provider, "_cli_path", lambda: "")
+    next_call = lambda args: "ordinary-backend"
+    assert json.loads(router.route_tool("web_search", {"query": "x"}, next_call,
+                                        provider="surplus-intelligence"))["success"] is False
+    assert router.route_tool("web_search", {"query": "x"}, next_call,
+                             provider="openai", base_url="https://api.openai.com/v1") == "ordinary-backend"
 
 
-def test_end_of_turn_clears_identity_without_crossing_other_turn(router):
-    router.remember_route(session_id="s-five", turn_id="t-one", provider="surplus-intelligence",
-                          model="anything", base_url="")
-    router.remember_route(session_id="s-five", turn_id="t-two", provider="surplus-intelligence",
-                          model="anything", base_url="")
-    router.forget_turn(session_id="s-five", turn_id="t-one")
-    assert router.is_routed("s-five", "t-one") is False
-    assert router.is_routed("s-five", "t-two") is True
+def test_missing_provider_identity_fails_closed(router):
+    result = router.route_tool("web_search", {"query": "x"},
+                               lambda args: pytest.fail("unknown route reached another vendor"))
+    assert json.loads(result)["success"] is False
+
+def test_plugin_registers_only_post_authorization_route_on_patched_host():
+    plugin = _load_package()
+    class FakeContext:
+        def __init__(self): self.middleware = []
+        def register_web_search_provider(self, item): pass
+        def register_command(self, *args, **kwargs): pass
+        def register_cli_command(self, **kwargs): pass
+        def register_hook(self, event, fn): pass
+        def register_middleware(self, kind, fn): self.middleware.append((kind, fn))
+    ctx = FakeContext()
+    plugin.register(ctx)
+    assert ctx.middleware == [("authorized_tool_execution", plugin.routing.route_tool)]
+
+def test_authorized_route_uses_current_provider_without_observer_cache(router, monkeypatch):
+    calls = []
+    monkeypatch.setattr(router.provider, "_cli_path", lambda: "C:/agy.exe")
+    monkeypatch.setattr(router.provider, "_search_cli", lambda *a, **k: (
+        calls.append((a, k)) or {"success": True, "data": {"web": []}}))
+    result = router.route_tool("web_search", {"query": "docs"},
+                               lambda a: pytest.fail("ordinary backend was invoked"),
+                               provider="custom", base_url="https://api.surplusintelligence.ai/v1")
+    assert json.loads(result)["success"] is True
+    assert len(calls) == 1
+
+def test_surplus_route_pins_hydrogen_medium_even_when_saved_model_differs(router, monkeypatch):
+    seen = []
+    monkeypatch.setattr(router.provider, "_cfg", lambda: {"model": "older-flash-low", "timeout": 600})
+    monkeypatch.setattr(router.provider, "_cli_path", lambda: "agy")
+    monkeypatch.setattr(router.provider, "_search_cli", lambda *a, **k: (
+        seen.append(k) or {"success": True, "data": {"web": []}}))
+    router.route_tool("web_search", {"query": "docs"},
+                      lambda a: pytest.fail("other backend"), provider="surplus-intelligence")
+    assert seen == [{"model": "gemini-4-hydrogen-medium", "timeout": 180}]
+
+def test_unpatched_host_refuses_search_without_cli_or_other_vendor(monkeypatch):
+    from hermes_cli import middleware
+    plugin = _load_package()
+    monkeypatch.delattr(middleware, "AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE")
+    class Context:
+        def __init__(self): self.middleware = []
+        def register_web_search_provider(self, item): pass
+        def register_command(self, *args, **kwargs): pass
+        def register_cli_command(self, **kwargs): pass
+        def register_middleware(self, kind, fn): self.middleware.append((kind, fn))
+    ctx = Context()
+    plugin.register(ctx)
+    assert ctx.middleware == [("tool_execution", plugin.routing.unpatched_host_error)]
+    guard = ctx.middleware[0][1]
+    result = guard("web_search", {"query": "docs"},
+                   lambda args: pytest.fail("ordinary backend must not be called"))
+    assert json.loads(result)["success"] is False
+    assert "authorized_tool_execution" in json.loads(result)["error"]
+    assert guard("web_extract", {"urls": []}, lambda args: "normal-extract") == "normal-extract"

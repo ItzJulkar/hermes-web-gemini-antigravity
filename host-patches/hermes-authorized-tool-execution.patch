@@ -1,0 +1,112 @@
+diff --git a/agent/tool_executor.py b/agent/tool_executor.py
+index 20f057249ce..87039abef39 100644
+--- a/agent/tool_executor.py
++++ b/agent/tool_executor.py
+@@ -756,7 +756,16 @@ def _dispatch_authorized_once(
+     with bound_tool_progress(agent.tool_progress_callback, ref.name, ref.call_id), collect_data_use() as data_use, \
+             bound_form_asker(getattr(agent, "clarify_callback", None)):
+         try:
+-            return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args))
++            from hermes_cli.middleware import run_authorized_tool_execution_middleware
++            return _run_with_activity_heartbeat(
++                agent, ref.name,
++                lambda: run_authorized_tool_execution_middleware(
++                    ref.name, ref.args, execute,
++                    **tool_hook_ids(agent, ref.task_id, ref.call_id),
++                    provider=str(getattr(agent, "provider", "") or ""),
++                    base_url=str(getattr(agent, "base_url", "") or ""),
++                ),
++            )
+         finally:
+             state.data_use = frozenset(data_use)
+ 
+diff --git a/hermes_cli/data/plugin_api.json b/hermes_cli/data/plugin_api.json
+index 9852b32602c..bdbc429dc9c 100644
+--- a/hermes_cli/data/plugin_api.json
++++ b/hermes_cli/data/plugin_api.json
+@@ -45,6 +45,7 @@
+         "gateway.status",
+         "hermes_cli.auth_oauth_pkce_plugin",
+         "hermes_cli.config",
++        "hermes_cli.middleware:AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE",
+         "hermes_cli.plugin_events",
+         "hermes_cli.plugin_provider_requests",
+         "hermes_constants",
+diff --git a/hermes_cli/middleware.py b/hermes_cli/middleware.py
+index 2b41a782517..48d8e41b153 100644
+--- a/hermes_cli/middleware.py
++++ b/hermes_cli/middleware.py
+@@ -18,11 +18,13 @@ MIDDLEWARE_SCHEMA_VERSION = "hermes.middleware.v1"
+ 
+ TOOL_REQUEST_MIDDLEWARE = "tool_request"
+ TOOL_EXECUTION_MIDDLEWARE = "tool_execution"
++AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE = "authorized_tool_execution"
+ LLM_REQUEST_MIDDLEWARE = "llm_request"
+ LLM_EXECUTION_MIDDLEWARE = "llm_execution"
+ 
+ VALID_MIDDLEWARE: set[str] = {
+-    TOOL_REQUEST_MIDDLEWARE, TOOL_EXECUTION_MIDDLEWARE, LLM_REQUEST_MIDDLEWARE, LLM_EXECUTION_MIDDLEWARE,
++    TOOL_REQUEST_MIDDLEWARE, TOOL_EXECUTION_MIDDLEWARE, AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE,
++    LLM_REQUEST_MIDDLEWARE, LLM_EXECUTION_MIDDLEWARE,
+ }
+ 
+ 
+@@ -149,6 +151,14 @@ def run_tool_execution_middleware(
+         TOOL_EXECUTION_MIDDLEWARE, next_call,
+         tool_name=tool_name, args=args, original_args=context.pop("original_args", args), **context)
+ 
++def run_authorized_tool_execution_middleware(
++    tool_name: str, args: dict[str, Any], next_call: Callable[[dict[str, Any]], Any], **context: Any,
++) -> Any:
++    """Wrap dispatch only AFTER scope, pre-tool hooks and guardrails have approved it."""
++    return _run_execution_chain(
++        AUTHORIZED_TOOL_EXECUTION_MIDDLEWARE, next_call,
++        tool_name=tool_name, args=args, original_args=context.pop("original_args", args), **context)
++
+ 
+ class _DownstreamExecutionError(Exception):
+     """Marks an exception raised BELOW a middleware frame so the frame's own failure handling
+diff --git a/tests/agent/test_run_agent.py b/tests/agent/test_run_agent.py
+index 551492a9f75..862de2a275b 100644
+--- a/tests/agent/test_run_agent.py
++++ b/tests/agent/test_run_agent.py
+@@ -2064,6 +2064,39 @@ class TestConcurrentToolExecution:
+         assert json.loads(result) == {"error": "Blocked"}
+         assert agent._turns_since_memory == 5
+ 
++    @pytest.mark.parametrize("blocked", [False, True])
++    def test_authorized_execution_middleware_runs_only_after_policy(self, agent, monkeypatch, blocked):
++        from agent import tool_executor
++        agent.provider = "surplus-intelligence"
++        agent.base_url = "https://api.surplusintelligence.ai/v1"
++        agent._current_turn_id = "turn-1"
++        seen = []
++        def authorized_middleware(**kwargs):
++            seen.append((kwargs["provider"], kwargs["base_url"], kwargs["turn_id"], kwargs["args"]))
++            return '{"authorized":true}'
++        manager = SimpleNamespace(_middleware={
++            "tool_request": [], "tool_execution": [],
++            "authorized_tool_execution": [authorized_middleware],
++        })
++        monkeypatch.setattr("hermes_cli.plugins.get_plugin_manager", lambda: manager)
++        monkeypatch.setattr("hermes_cli.plugins._dispatch_pre_tool_call_hooks",
++                            lambda *a, **k: (("Blocked by policy" if blocked else None), None))
++        monkeypatch.setattr(tool_executor, "_begin_tool_execution", lambda *a, **k: None)
++        with patch("model_tools.handle_function_call", side_effect=AssertionError("native backend must not run")):
++            outcome = tool_executor._run_agent_tool_execution_middleware(
++                agent, function_name="web_search", function_args={"query": "safe query"},
++                effective_task_id="task-1", tool_call_id="call-1",
++                execute=lambda args: (_ for _ in ()).throw(AssertionError("native backend must not run")),
++            )
++        if blocked:
++            assert outcome.blocked is True
++            assert seen == []
++            assert "Blocked by policy" in str(outcome.result)
++        else:
++            assert outcome.result == '{"authorized":true}'
++            assert seen == [("surplus-intelligence", "https://api.surplusintelligence.ai/v1",
++                             "turn-1", {"query": "safe query"})]
++
+ 
+     def test_managed_tool_pipeline_rejects_second_dispatch(self, agent, monkeypatch):
+         from agent import relay_tools, tool_executor
