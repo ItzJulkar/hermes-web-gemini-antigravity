@@ -526,6 +526,58 @@ def test_cli_search_uses_hermes_scratch_and_cleans_workdir(p, monkeypatch, tmp_p
     assert result["success"] is True
     assert spawned and not spawned[0].exists()
 
+def test_cli_cleanup_lock_does_not_discard_completed_search(p, monkeypatch, tmp_path, caplog):
+    from types import SimpleNamespace
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(p, "_cli_scratch_dir", lambda: str(scratch))
+    monkeypatch.setattr(p, "_win_hide", lambda: {})
+    spawned = []
+    real_mkdtemp = p.tempfile.mkdtemp
+
+    class LockedTemporaryDirectory:
+        def __init__(self, **kwargs):
+            self.path = real_mkdtemp(**kwargs)
+        def __enter__(self):
+            return self.path
+        def __exit__(self, *_):
+            raise PermissionError(32, "The process cannot access the file", self.path)
+
+    monkeypatch.setattr(p.tempfile, "TemporaryDirectory", LockedTemporaryDirectory)
+    monkeypatch.setattr(p.shutil, "rmtree", lambda path: (_ for _ in ()).throw(
+        PermissionError(32, "The process cannot access the file", path)))
+
+    def fake_run(args, **kwargs):
+        spawned.append(kwargs["cwd"])
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+            "status": "SUCCESS", "structured_output": {"results": [
+                {"title": "Real", "url": "https://example.com", "description": "D"}]}}))
+
+    monkeypatch.setattr(p.subprocess, "run", fake_run)
+    result = p._search_cli_once("q", 1, "agy.exe")
+    assert spawned and result["success"] is True
+    assert result["data"]["web"][0]["url"] == "https://example.com"
+    assert "cleanup" in caplog.text.lower()
+
+def test_cli_scratch_only_reaps_aged_plugin_workdirs(p, monkeypatch, tmp_path):
+    import os
+    from hermes_cli import config
+    monkeypatch.setattr(config, "get_hermes_home", lambda: tmp_path)
+    scratch = tmp_path / "cache" / "scratch"
+    scratch.mkdir(parents=True)
+    old = scratch / "hermes-agy-old"
+    old.mkdir()
+    (old / "file").write_text("old", encoding="utf-8")
+    timestamp = p.time.time() - 7200
+    os.utime(old, (timestamp, timestamp))
+    recent = scratch / "hermes-agy-recent"
+    recent.mkdir()
+    unrelated = scratch / "other-tool"
+    unrelated.mkdir()
+    assert p._cli_scratch_dir() == str(scratch)
+    assert not old.exists()
+    assert recent.exists() and unrelated.exists()
+
 
 def test_windows_cli_spawn_hides_console_and_child_window(p):
     flags = p._win_hide()

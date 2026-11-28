@@ -2,11 +2,11 @@
 
 Provider-only routing needs a Hermes middleware point **after** hosted-tool scope, `pre_tool_call`, and guardrails. The ordinary `tool_execution` middleware runs before those checks and must never launch a search CLI. An unpatched host makes this plugin refuse `web_search` rather than send a Surplus search to another backend.
 
-`hermes-authorized-tool-execution.patch` changes four Hermes source files: `agent/tool_executor.py`, `hermes_cli/middleware.py`, `hermes_cli/data/plugin_api.json`, and `tests/agent/test_run_agent.py`. It was generated and tested against Hermes commit `ae2a81ccc00e9b7c06301523e5bb09608397149c`. It adds the `authorized_tool_execution` middleware with the **effective agent provider and base URL for that tool call**; it does not disable any existing policy. Do not apply this patch to an unrelated host version without reviewing the corresponding dispatch path.
+`hermes-authorized-tool-execution.patch` changes four Hermes source files: `agent/tool_executor.py`, `hermes_cli/middleware.py`, `hermes_cli/data/plugin_api.json`, and `tests/agent/test_run_agent.py`. It was generated against Hermes commit `ae2a81ccc00e9b7c06301523e5bb09608397149c` and also applies cleanly to `a428f5344f777ccafe389c79d5b09384abef1437` (all four files match the tested host). It adds the `authorized_tool_execution` middleware with the **effective agent provider and base URL for that tool call**; it does not disable any existing policy. Do not apply this patch to an unrelated host version without reviewing the corresponding dispatch path.
 
 ## Apply to a compatible Hermes source checkout
 
-1. Identify the Hermes source directory used by your CLI (`HERMES_SOURCE`) and check `git -C HERMES_SOURCE rev-parse HEAD`. Back up your own changes. If it is not the commit above, have your agent adapt and test the four-file patch against that host version rather than blindly forcing it.
+1. Identify the Hermes source directory used by your CLI (`HERMES_SOURCE`) and check `git -C HERMES_SOURCE rev-parse HEAD`. Back up your own changes. If it is neither tested commit above, have your agent adapt and test the four-file patch against that host version rather than blindly forcing it.
 2. From a clone of this plugin repo (`PLUGIN_SOURCE`), dry-run and apply:
 
    ```bash

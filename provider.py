@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 NAME = "gemini-antigravity"
 DISPLAY = "Gemini Hydrogen (Antigravity / Google Search)"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 
 DEFAULT_CLI_MODEL = "gemini-4-hydrogen-medium"
 # Hydrogen is an Antigravity CLI ID, not a public Gemini API model ID.
@@ -396,6 +396,15 @@ def _cli_scratch_dir() -> str:
 
     scratch = Path(get_hermes_home()) / "cache" / "scratch"
     scratch.mkdir(parents=True, exist_ok=True)
+    # Windows can retain a child handle briefly after agy exits; do not let a
+    # failed cleanup mask its result. Retry only our own older workdirs later.
+    cutoff = time.time() - 3600
+    for child in scratch.glob("hermes-agy-*"):
+        try:
+            if child.is_dir() and child.stat().st_mtime < cutoff:
+                shutil.rmtree(child)
+        except OSError as exc:
+            logger.debug("gemini-antigravity: deferred stale workdir cleanup: %s", exc)
     return str(scratch)
 
 
@@ -433,20 +442,28 @@ def _search_cli_once(query: str, limit: int, exe: str, *, model: str | None = No
     ]
     # CLI permissions stay enforced: a search query must never enable shell execution.
 
-    # Run in a throwaway cwd under this profile's Hermes scratch directory;
-    # remove it even when the CLI times out or errors.
+    # Run in a throwaway cwd under this profile's Hermes scratch directory.
+    # A Windows child can leave a handle open after it exits: a cleanup error
+    # must be logged and retried later, never discard a completed search.
+    workdir = None
     try:
-        with tempfile.TemporaryDirectory(prefix="hermes-agy-", dir=_cli_scratch_dir()) as workdir:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return {"success": False, "error": "Antigravity CLI deadline exhausted"}
-            proc = subprocess.run(args, cwd=workdir, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=remaining,
-                                  **_win_hide())
+        workdir = tempfile.mkdtemp(prefix="hermes-agy-", dir=_cli_scratch_dir())
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {"success": False, "error": "Antigravity CLI deadline exhausted"}
+        proc = subprocess.run(args, cwd=workdir, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=remaining,
+                              **_win_hide())
     except subprocess.TimeoutExpired:
         return {"success": False, "error": "Antigravity CLI timed out before the shared deadline"}
     except OSError as exc:
         return {"success": False, "error": f"Antigravity CLI could not start: {exc}"}
+    finally:
+        if workdir is not None:
+            try:
+                shutil.rmtree(workdir)
+            except OSError as exc:
+                logger.warning("gemini-antigravity: CLI workspace cleanup deferred: %s", exc)
 
     if proc.returncode != 0 and not (proc.stdout or "").strip():
         return {"success": False,
