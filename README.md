@@ -7,7 +7,7 @@ Surplus Intelligence provider → web_search → signed-in agy / Hydrogen Medium
 Other provider                → web_search → configured Hermes search backend
 ```
 
-If the CLI fails, the Surplus search returns an explicit error; it never silently calls another vendor. A separate, optional plain-HTTP `web_extract` provider does **not** use Gemini.
+If the CLI fails, the Surplus search returns an explicit error; it never silently calls another vendor. Other providers retain Hermes' configured backend and its normal keyless-rescue policy (a failed DDGS request may be rescued). A separate, optional plain-HTTP `web_extract` provider does **not** use Gemini.
 
 ## Before you install
 
