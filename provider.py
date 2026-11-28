@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 NAME = "gemini-antigravity"
 DISPLAY = "Gemini Hydrogen (Antigravity / Google Search)"
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 
 DEFAULT_CLI_MODEL = "gemini-4-hydrogen-medium"
 # Hydrogen is an Antigravity CLI ID, not a public Gemini API model ID.
@@ -465,7 +465,7 @@ def _search_cli_once(query: str, limit: int, exe: str, *, model: str | None = No
             except OSError as exc:
                 logger.warning("gemini-antigravity: CLI workspace cleanup deferred: %s", exc)
 
-    if proc.returncode != 0 and not (proc.stdout or "").strip():
+    if proc.returncode != 0:
         return {"success": False,
                 "error": f"Antigravity CLI exit {proc.returncode}: {(proc.stderr or '')[:300]}"}
 

@@ -234,6 +234,18 @@ def test_cli_never_grants_shell_permission_from_saved_config(p, monkeypatch, tmp
     assert p._search_cli_once("docs", 1, "agy")["success"] is True
     assert "--dangerously-skip-permissions" not in seen
 
+def test_cli_nonzero_exit_is_failure_even_with_success_shaped_stdout(p, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    monkeypatch.setattr(p, "_cli_scratch_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(p, "_win_hide", lambda: {})
+    monkeypatch.setattr(p.subprocess, "run", lambda *a, **k: SimpleNamespace(
+        returncode=7, stderr="CLI failed", stdout=json.dumps({
+            "status": "SUCCESS", "structured_output": {"results": [
+                {"title": "Docs", "url": "https://docs.python.org/"}]}})))
+    result = p._search_cli_once("docs", 1, "agy")
+    assert result["success"] is False
+    assert "exit 7" in result["error"]
+
 def test_cli_grounding_resolution_receives_same_deadline(p, monkeypatch, tmp_path):
     from types import SimpleNamespace
     clock = [0.0]
