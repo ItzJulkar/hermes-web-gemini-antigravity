@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -54,6 +55,15 @@ def test_surplus_failure_never_uses_non_gemini_fallback(router, monkeypatch):
                                provider="surplus-intelligence")
     assert json.loads(result)["success"] is False
     assert "Antigravity CLI" in json.loads(result)["error"]
+
+
+def test_surplus_route_logs_pinned_cli_model_and_budget(router, monkeypatch, caplog):
+    monkeypatch.setattr(router.provider, "_cli_path", lambda: "agy")
+    monkeypatch.setattr(router.provider, "_search_cli", lambda *a, **k: {"success": True, "data": {"web": []}})
+    with caplog.at_level(logging.INFO, logger=router.__name__):
+        router.route_tool("web_search", {"query": "docs"},
+                          lambda a: pytest.fail("other backend"), provider="surplus-intelligence")
+    assert "success=True model=gemini-4-hydrogen-medium timeout=180s" in caplog.text
 
 
 def test_surplus_cli_path_error_never_falls_through(router, monkeypatch):

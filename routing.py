@@ -65,5 +65,6 @@ def route_tool(tool_name: str, args: dict[str, Any], next_call: Callable,
     except Exception as exc:  # do not invoke another vendor on CLI failure
         logger.warning("Surplus Gemini CLI search failed: %s", exc)
         result = {"success": False, "error": f"Antigravity CLI search failed: {exc}"}
-    logger.info("Surplus web_search via Gemini CLI: success=%s", result.get("success", False))
+    logger.info("Surplus web_search via Gemini CLI: success=%s model=%s timeout=%ss",
+                result.get("success", False), provider.DEFAULT_CLI_MODEL, provider.DEFAULT_TIMEOUT)
     return json.dumps(result, ensure_ascii=False)

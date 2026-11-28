@@ -1,5 +1,5 @@
 name: web-gemini-antigravity
-version: 1.4.2
+version: 1.4.3
 description: "Installable Hydrogen Medium web search for Hermes: Surplus Intelligence provider uses signed-in Antigravity CLI on demand; other providers keep their backend. HTTP extraction is separate."
 author: Julkar
 license: MIT
