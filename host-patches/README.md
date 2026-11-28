@@ -6,19 +6,20 @@ Provider-only routing needs a Hermes middleware point **after** hosted-tool scop
 
 ## Apply to a compatible Hermes source checkout
 
-1. Identify the Hermes source directory used by your CLI (`HERMES_SOURCE`) and check `git -C HERMES_SOURCE rev-parse HEAD`. Back up your own changes. If it is neither tested commit above, have your agent adapt and test the four-file patch against that host version rather than blindly forcing it.
+1. Identify the Hermes source directory used by your CLI (`HERMES_SOURCE`) and check `git -C "HERMES_SOURCE" rev-parse HEAD`. Back up your own changes. If it is neither tested commit above, have your agent adapt and test the four-file patch against that host version rather than blindly forcing it.
 2. From a clone of this plugin repo (`PLUGIN_SOURCE`), dry-run and apply:
 
    ```bash
-   git -C HERMES_SOURCE apply --check PLUGIN_SOURCE/host-patches/hermes-authorized-tool-execution.patch
-   git -C HERMES_SOURCE apply PLUGIN_SOURCE/host-patches/hermes-authorized-tool-execution.patch
+   git -C "HERMES_SOURCE" apply --check "PLUGIN_SOURCE/host-patches/hermes-authorized-tool-execution.patch"
+   git -C "HERMES_SOURCE" apply "PLUGIN_SOURCE/host-patches/hermes-authorized-tool-execution.patch"
    ```
 
-   Replace `HERMES_SOURCE` and `PLUGIN_SOURCE` with absolute directories. If the first command fails, stop. If the patch is already applied, `git -C HERMES_SOURCE apply --reverse --check PLUGIN_SOURCE/host-patches/hermes-authorized-tool-execution.patch` succeeds; do not apply it twice.
+   Replace `HERMES_SOURCE` and `PLUGIN_SOURCE` with absolute directories (keep the quotes if a path contains spaces). If the first command fails, stop. If the patch is already applied, `git -C "HERMES_SOURCE" apply --reverse --check "PLUGIN_SOURCE/host-patches/hermes-authorized-tool-execution.patch"` succeeds; do not apply it twice.
 3. Run the host regression tests with the Python environment used by Hermes:
 
    ```bash
-   python -m pytest HERMES_SOURCE/tests/agent/test_run_agent.py -k authorized_execution_middleware -q
+   cd "HERMES_SOURCE"
+   python -m pytest tests/agent/test_run_agent.py -k authorized_execution_middleware -q
    ```
 
 4. Validate and doctor the plugin in that same Hermes environment. A running gateway may still have the old host modules loaded: arrange a controlled reload with its owner before claiming a live route works. **Do not restart a user's gateway from inside an agent turn.**

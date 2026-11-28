@@ -1,8 +1,9 @@
 """Offline tests for the gemini-antigravity web provider.
 
-No network, no config writes, no Antigravity CLI. Run with:
+No network, no config writes, no Antigravity CLI. Run from the plugin clone with
+HERMES_REPO pointing at the compatible Hermes source checkout:
 
-    "…/hermes-agent/venv/Scripts/python.exe" -m pytest tests -q
+    HERMES_REPO="/path/to/hermes-agent" "/path/to/hermes-agent/venv/Scripts/python.exe" -m pytest tests -q
 
 The plugin directory name contains a hyphen, so the provider is imported by file
 path rather than as a package.

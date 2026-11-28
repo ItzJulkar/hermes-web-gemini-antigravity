@@ -32,7 +32,7 @@ Replace `PROFILE` with the actual profile name. **Do not run `hermes webgemini o
 
 ## Verify the route
 
-1. Run `python -m pytest tests -q`, then `hermes -p PROFILE plugins validate PLUGIN_DIR` and `hermes -p PROFILE plugins doctor PLUGIN_DIR` on the installed version.
+1. From the plugin clone, point `HERMES_REPO` to your compatible Hermes source checkout and use its Python environment. For example, in bash: `HERMES_REPO="HERMES_SOURCE" python -m pytest tests -q` (replace `HERMES_SOURCE` with its absolute path). Then run `hermes -p PROFILE plugins validate PLUGIN_DIR` and `hermes -p PROFILE plugins doctor --ci PLUGIN_DIR` on the installed plugin directory (not its manifest name).
 2. From a Surplus-provider chat, request one `web_search`. Check its session and agent log for `Surplus web_search via Gemini CLI: success=True` and the provider's actual base URL. Test another Surplus model ID as well; the model name is **not** an allowlist.
 3. From a non-Surplus provider, request `web_search` and confirm its configured backend is used. Induce/inspect a CLI error separately: Surplus must fail explicitly, never rescue to that backend.
 
